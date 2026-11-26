@@ -1220,7 +1220,7 @@ function addExtra(id, v){
 const bagOf = id => BAGS.find(x => x.id === id);
 function rowOf(id){
   const b = bagOf(id), s = state[id];
-  return {id, n: b.n, name: b.name, tag: b.tag, price: s.price, status: s.status, sold: s.status === "sold", soldAt: s.status === "sold" ? (s.soldAt || null) : null, pay: s.status === "sold" ? s.pay : "", note: s.note || "", paid: s.status === "sold" ? (s.paid || "") : "", extra: !!b.extra, img: b.extra ? (b.img || "") : ""};
+  return {id, n: b.n, name: b.name, tag: b.tag, price: s.price, status: s.status, sold: s.status === "sold", soldAt: s.status === "sold" || s.status === "removed" ? (s.soldAt || null) : null, pay: s.status === "sold" ? s.pay : "", note: s.note || "", paid: s.status === "sold" ? (s.paid || "") : "", extra: !!b.extra, img: b.extra ? (b.img || "") : ""};
 }
 function saveLocal(){
   const o = {bags: BAGS.map(b => ({...b, ...state[b.id]}))};
@@ -1676,7 +1676,7 @@ function openUndoList(){
 function removeBag(id, note, renumber){
   const b = bagOf(id), s = state[id];
   pushUndo("Removed Bag " + b.n, [id].concat(renumber ? BAGS.filter(x => x.id !== id && state[x.id].status !== "removed" && x.n > b.n).map(x => x.id) : []));
-  s.status = "removed"; s.note = note; s.soldAt = null; s.pay = ""; s.paid = "";
+  s.status = "removed"; s.note = note; s.soldAt = Date.now(); s.pay = ""; s.paid = "";
   const changed = [id];
   if (renumber){
     BAGS.forEach(x => { if (x.id !== id && state[x.id].status !== "removed" && x.n > b.n){ x.n -= 1; changed.push(x.id); } });
@@ -1690,7 +1690,7 @@ function putBack(id){
   pushUndo("Put back Bag " + b.n, [id]);
   const clash = active().some(x => x.n === b.n);
   if (clash) b.n = nextNum();
-  s.status = "available"; s.price = s.price || b.tag;
+  s.status = "available"; s.soldAt = null; s.price = s.price || b.tag;
   saveLocal(); render();
   $("listMsg").textContent = clash ? "Put back as Bag " + b.n + " because its old number is taken." : "Put back Bag " + b.n + ".";
   if (online) enqueue({action: "batch", ids: [id]});
@@ -1841,13 +1841,15 @@ async function exportPdf(){
     doc.autoTable({startY: doc.lastAutoTable.finalY + 6, body: sum, margin: {left: W - M - 95, right: M}, theme: "plain",
       styles: {fontSize: 11, cellPadding: 1.8, textColor: 20}, columnStyles: {1: {halign: "right", fontStyle: "bold"}},
       didParseCell: d => { if (d.row.index >= sum.length - 3){ d.cell.styles.fontStyle = "bold"; } if (d.row.index === sum.length - 3) d.cell.styles.textColor = ink; }});
-    const removed = BAGS.filter(b => state[b.id].status === "removed").sort((a, b) => a.n - b.n);
+    const lastPaid = BAGS.map(b => state[b.id].paid).filter(Boolean).sort().pop() || "";
+    const inRange = t => { if (!t) return false; const k = dayKey(t); if (range.startsWith("d:")) return k === range.slice(2); if (range === "unpaid") return !lastPaid || k > lastPaid; return true; };
+    const removed = BAGS.filter(b => state[b.id].status === "removed" && inRange(state[b.id].soldAt)).sort((a, b) => a.n - b.n);
     if (removed.length){
       let y = doc.lastAutoTable.finalY + 10;
       if (y > 255){ doc.addPage(); y = 20; }
       doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(40, 40, 40); doc.text("Removed from sale", M, y);
       const rimgs = removed.map(b => photo(b.img));
-      doc.autoTable({startY: y + 3, head: [["Photo", "Bag", "Description", "Note"]], body: removed.map(b => ["", "Bag " + b.n, pdfText(b.name), pdfText(state[b.id].note || "-")]), didDrawCell: drawPhoto(rimgs, 0), bodyStyles: {minCellHeight: 17, valign: "middle"},
+      doc.autoTable({startY: y + 3, head: [["Photo", "Bag", "Description", "Removed on", "Note"]], body: removed.map(b => ["", "Bag " + b.n, pdfText(b.name), new Date(state[b.id].soldAt).toLocaleDateString("en-PH", {month: "short", day: "numeric"}), pdfText(state[b.id].note || "-")]), didDrawCell: drawPhoto(rimgs, 0), bodyStyles: {minCellHeight: 17, valign: "middle"},
         margin: {left: M, right: M}, styles: {fontSize: 10.5, cellPadding: 2.2, textColor: 20}, headStyles: {fillColor: [120, 110, 115], textColor: 255}, columnStyles: {0: {cellWidth: 18}, 1: {cellWidth: 19, overflow: "visible"}}});
     }
     const pages = doc.getNumberOfPages();
@@ -2357,7 +2359,7 @@ window.addEventListener("online", showPending); window.addEventListener("offline
 showPending();
 
 // ---- Auto-update: reload when a newer version of the site is published ----
-const APP_V = "2026-11-26-date1";
+const APP_V = "2026-11-26-rem1";
 let lastVerCheck = 0;
 async function checkVersion(){
   if (location.protocol === "file:" || Date.now() - lastVerCheck < 5 * 60e3) return; lastVerCheck = Date.now();
