@@ -966,6 +966,14 @@ body.locked .pickbar,body.locked .pickbtn{display:none!important}
 :root[data-theme="dark"] .pinpop img{width:58px!important;height:58px!important;padding:9px 5px;box-sizing:border-box;object-fit:contain;border-radius:50%;
   background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.98) 0%,rgba(255,255,255,.88) 45%,rgba(236,232,255,.8) 100%);
   box-shadow:inset 0 1.5px 0 #fff,inset 0 -6px 12px rgba(160,140,220,.28),0 6px 18px rgba(0,0,0,.4)}
+
+/* Sold-on date */
+.panel .datefld,.scanbox .datefld{display:block;width:100%;box-sizing:border-box;min-height:44px;font:600 16px var(--body)!important;border-radius:14px!important;padding:8px 12px!important}
+.scanbox .datefld{background:#fff!important;color:#1B2244!important;border:1.5px solid rgba(27,34,68,.2)!important}
+.datehint{margin:4px 4px 10px!important}
+.datehint.past{color:#B0700F!important;font-weight:600!important}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .scanbox .datefld{background:rgba(255,255,255,.08)!important;color:#F2F3FA!important;border-color:rgba(255,255,255,.22)!important;color-scheme:dark}:root:not([data-theme="light"]) .datehint.past{color:#F2BE5C!important}}
+:root[data-theme="dark"] .scanbox .datefld{background:rgba(255,255,255,.08)!important;color:#F2F3FA!important;border-color:rgba(255,255,255,.22)!important;color-scheme:dark}
 </style>
 
 </head>
@@ -1132,6 +1140,7 @@ body.locked .pickbar,body.locked .pickbtn{display:none!important}
       <p>The page asks for the helper PIN once. Type it and tap <b>Save PIN</b>. Without the PIN, changes stay on that phone only and don't save.</p>
       <h3>Fixing mistakes</h3>
       <ul>
+        <li><b>Forgot to mark a sale on the day:</b> when marking it sold, change <b>Sold on</b> to the day it really sold. It starts on today's date, so leave it alone for sales made today. You can also fix the date later with <b>Change payment</b>.</li>
         <li><b>Sell bags without scanning:</b> tap the box on a bag, or press and hold the bag. Then tap any other bags the buyer is taking, and tap <b>Mark sold</b> at the bottom. You can still change the prices and pick the payment before saving. Tap <b>Cancel</b> to stop picking.</li>
         <li><b>Undo:</b> right after a change, tap <b>Undo</b> in the bar at the bottom. To see or undo older changes, tap <b>Recent changes</b> under the totals. It shows a table of the last 30 changes made on this phone in the past 3 days, like “Bag 4: price ₱250 → ₱200”. Undoing one change also undoes the newer ones above it. Undone changes move to an <b>Undone</b> list where you can tap <b>Redo</b> to bring them back.</li>
         <li><b>Wrong payment:</b> tap <b>Change payment</b> under a sold bag.</li>
@@ -1305,6 +1314,22 @@ function renderLog(){
   });
 }
 
+// ---- Sold date: today by default, can be set to an earlier day ----
+function soldDateField(id, startKey){
+  const lab = el("label", "fld"); lab.htmlFor = id;
+  lab.append(el("span", null, "Sold on"));
+  const inp = el("input", "datefld"); inp.id = id; inp.type = "date"; inp.max = dayKey(Date.now()); inp.value = startKey || dayKey(Date.now());
+  const hint = el("p", "chint datehint");
+  const upd = () => { const today = dayKey(Date.now()); hint.textContent = !inp.value || inp.value === today ? "Today. Change it only if the bag sold on an earlier day." : "Will be saved as sold on " + dayLabel(inp.value) + "."; hint.classList.toggle("past", !!inp.value && inp.value !== today); };
+  inp.addEventListener("input", upd); inp.addEventListener("change", upd); upd();
+  lab.appendChild(inp);
+  return {lab, inp, hint};
+}
+function soldTimeFor(key, keepTime){
+  if (!key || key === dayKey(Date.now())) return keepTime && dayKey(keepTime) === dayKey(Date.now()) ? keepTime : Date.now();
+  if (keepTime && dayKey(keepTime) === key) return keepTime;
+  const [y, m, d] = key.split("-").map(Number); return new Date(y, m - 1, d, 12, 0, 0).getTime();
+}
 function sellPanel(b, s, isEdit){
   const box = el("div", "panel");
   box.appendChild(el("p", "ptitle", isEdit ? "Change payment details" : "Mark Bag " + b.n + " as sold"));
@@ -1327,6 +1352,7 @@ function sellPanel(b, s, isEdit){
   lab.append(el("span", null, "Note (optional)"));
   const note = el("input"); note.id = "note-" + b.id; note.type = "text"; note.maxLength = 200; note.placeholder = "e.g. buyer name, GCash ref no."; note.value = isEdit ? (s.note || "") : "";
   lab.appendChild(note);
+  const sd = soldDateField("sold-" + b.id, isEdit && s.soldAt ? dayKey(s.soldAt) : "");
   const row = el("div", "prow");
   const ok = el("button", "pbtn primary", isEdit ? "Save" : "Mark sold"); ok.type = "button";
   const cancel = el("button", "pbtn", "Cancel"); cancel.type = "button";
@@ -1334,12 +1360,13 @@ function sellPanel(b, s, isEdit){
     const finalPay = pay === "Other" ? other.value.trim() : pay;
     if (!finalPay){ err.textContent = "Type the payment method, or pick N/A."; other.focus(); return; }
     pushUndo(isEdit ? "Changed payment for Bag " + b.n : "Marked Bag " + b.n + " sold", [b.id]);
-    if (!isEdit){ s.status = "sold"; s.soldAt = Date.now(); }
+    if (!isEdit){ s.status = "sold"; s.soldAt = soldTimeFor(sd.inp.value); }
+    else if (s.soldAt ? sd.inp.value !== dayKey(s.soldAt) : sd.inp.value) s.soldAt = soldTimeFor(sd.inp.value, s.soldAt);
     s.pay = finalPay; s.note = note.value.trim(); lastPay = finalPay; LSset("jb_lastpay", finalPay); panel = null; commit(b.id);
   };
   cancel.onclick = () => { panel = null; render(); };
   row.append(ok, cancel);
-  box.append(el("span", "plabel", "Payment"), grp, olab, lab, err, row);
+  box.append(el("span", "plabel", "Payment"), grp, olab, sd.lab, sd.hint, lab, err, row);
   return box;
 }
 function removePanel(b, s){
@@ -2157,7 +2184,8 @@ function openCartNow(firstId, withCam){
   const note = el("input"); note.id = "scanNote"; note.type = "text"; note.maxLength = 200; note.placeholder = "e.g. buyer name, GCash ref no."; nlab.appendChild(note);
   const err = el("p", "perr"); err.setAttribute("aria-live", "polite");
   const ok = el("button", "pbtn primary bigok", "Mark sold"); ok.type = "button";
-  payArea.append(totRow, el("span", "plabel", "Payment"), grp, el("p", "chint", "Not paid yet? Pick N/A. You can change the payment later on each bag."), olab, nlab, err, ok);
+  const csd = soldDateField("scanDate", "");
+  payArea.append(totRow, el("span", "plabel", "Payment"), grp, el("p", "chint", "Not paid yet? Pick N/A. You can change the payment later on each bag."), olab, csd.lab, csd.hint, nlab, err, ok);
   box.append(top, vid, flash, msg, scanMore, countEl, list, payArea);
   document.body.appendChild(wrap);
   cart = {items: [], vid, msg, list, totalEl, countEl, ok, payArea, scanMore, flash, camOn: false};
@@ -2183,7 +2211,7 @@ function openCartNow(firstId, withCam){
       }
     }
     stopCamera();
-    const ids = cart.items.map(it => it.id), now = Date.now(), noteTxt = note.value.trim();
+    const ids = cart.items.map(it => it.id), now = soldTimeFor(csd.inp.value), noteTxt = note.value.trim();
     pushUndo(ids.length > 1 ? "Marked " + ids.length + " bags sold" : "Marked Bag " + bagOf(ids[0]).n + " sold", ids);
     let total = 0;
     cart.items.forEach(it => { const st = state[it.id]; st.price = Number(it.price); st.status = "sold"; st.soldAt = now; st.pay = finalPay; st.note = noteTxt; total += st.price; });
@@ -2329,7 +2357,7 @@ window.addEventListener("online", showPending); window.addEventListener("offline
 showPending();
 
 // ---- Auto-update: reload when a newer version of the site is published ----
-const APP_V = "2026-11-15-batch1";
+const APP_V = "2026-11-26-date1";
 let lastVerCheck = 0;
 async function checkVersion(){
   if (location.protocol === "file:" || Date.now() - lastVerCheck < 5 * 60e3) return; lastVerCheck = Date.now();
