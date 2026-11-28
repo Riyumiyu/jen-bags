@@ -974,6 +974,8 @@ body.locked .pickbar,body.locked .pickbtn{display:none!important}
 .datehint.past{color:#B0700F!important;font-weight:600!important}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .scanbox .datefld{background:rgba(255,255,255,.08)!important;color:#F2F3FA!important;border-color:rgba(255,255,255,.22)!important;color-scheme:dark}:root:not([data-theme="light"]) .datehint.past{color:#F2BE5C!important}}
 :root[data-theme="dark"] .scanbox .datefld{background:rgba(255,255,255,.08)!important;color:#F2F3FA!important;border-color:rgba(255,255,255,.22)!important;color-scheme:dark}
+
+.cbtns{display:flex;gap:6px;align-items:center}.soundbtn{white-space:nowrap;font-size:13px!important;padding:6px 10px!important}
 </style>
 
 </head>
@@ -2049,6 +2051,22 @@ function idFromQR(text){
 }
 function stopCamera(){ clearInterval(camTimer); camTimer = null; if (camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; } if (cart){ cart.camOn = false; if (cart.vid) cart.vid.hidden = true; if (cart.flash) cart.flash.hidden = true; } }
 function closeCart(){ stopCamera(); const w = $("scanWrap"); if (w) w.remove(); cart = null; try { if (location.search) history.replaceState(null, "", location.pathname); } catch(e){} render(); }
+// ---- Scan sounds (beep when a bag is added, low buzz when it can't be) ----
+let audioCtx = null, soundOn = LS("jb_sound") !== "0";
+function unlockAudio(){ try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume(); } catch(e){} }
+function tone(freq, start, dur, type, vol){
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + start;
+  o.type = type; o.frequency.value = freq; o.connect(g); g.connect(audioCtx.destination);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function scanSound(kind){
+  if (!soundOn) return;
+  try { unlockAudio(); if (!audioCtx) return;
+    if (kind === "ok"){ tone(1760, 0, 0.09, "square", 0.18); tone(2349, 0.1, 0.12, "square", 0.18); }
+    else { tone(220, 0, 0.18, "sawtooth", 0.2); tone(180, 0.2, 0.22, "sawtooth", 0.2); if (navigator.vibrate) navigator.vibrate([80, 60, 80]); }
+  } catch(e){}
+}
 function cartMsg(t, warn, good){ if (!cart) return; cart.msg.textContent = t; cart.msg.className = "cammsg" + (warn ? " warn" : good ? " good" : ""); }
 function addManyToCart(ids){
   const added = [], skipped = [];
@@ -2121,8 +2139,8 @@ async function startCam(){
       texts.forEach(t => seen[t] = now);
       if (texts.length){
         const ids = texts.map(idFromQR);
-        if (ids.length === 1){ if (ids[0]) addToCart(ids[0]); else cartMsg("That QR code isn't a Jen Bags sticker.", true); }
-        else addManyToCart(ids.filter(Boolean));
+        if (ids.length === 1){ if (ids[0]) scanSound(addToCart(ids[0]) ? "ok" : "bad"); else { scanSound("bad"); cartMsg("That QR code isn't a Jen Bags sticker.", true); } }
+        else { const before = cart.items.length; addManyToCart(ids.filter(Boolean)); scanSound(cart && cart.items.length > before ? "ok" : "bad"); }
       }
     } catch(e){}
     busyScan = false;
@@ -2147,7 +2165,7 @@ function pinGate(fn){
   const close = () => { wrap.remove(); document.removeEventListener("keydown", esc); try { if (location.search) history.replaceState(null, "", location.pathname); } catch(e){} };
   const esc = e => { if (e.key === "Escape") close(); };
   no.onclick = close; document.addEventListener("keydown", esc);
-  box.onsubmit = e => {
+  box.onsubmit = e => { unlockAudio();
     e.preventDefault();
     if (Date.now() < gateLockUntil){ msg.className = "cammsg warn"; msg.textContent = "Too many wrong tries. Wait a minute, then try again."; return; }
     if (inp.value.trim() === pin){ gateFails = 0; pinOkAt = Date.now(); close(); fn(); return; }
@@ -2166,7 +2184,11 @@ function openCartNow(firstId, withCam){
   const wrap = el("div", "scanwrap"); wrap.id = "scanWrap";
   const box = el("div", "scanbox"); wrap.appendChild(box);
   const top = el("div", "chead"); top.append(el("p", "ptitle", "Sell bags"));
-  const xb = el("button", "pbtn", "Close"); xb.type = "button"; xb.onclick = closeCart; top.appendChild(xb);
+  const sb = el("button", "pbtn soundbtn", soundOn ? "🔊 Sound on" : "🔇 Sound off"); sb.type = "button"; sb.setAttribute("aria-pressed", soundOn);
+  sb.onclick = () => { soundOn = !soundOn; LSset("jb_sound", soundOn ? "1" : "0"); sb.textContent = soundOn ? "🔊 Sound on" : "🔇 Sound off"; sb.setAttribute("aria-pressed", soundOn); if (soundOn) scanSound("ok"); };
+  const xb = el("button", "pbtn", "Close"); xb.type = "button"; xb.onclick = closeCart;
+  const tb = el("div", "cbtns"); tb.append(sb, xb); top.appendChild(tb);
+  unlockAudio();
   const vid = el("video", "camvid"); vid.setAttribute("playsinline", ""); vid.muted = true; vid.autoplay = true; vid.hidden = true;
   const msg = el("p", "cammsg");
   const scanMore = el("button", "ghostbtn scanmore", "Scan a bag"); scanMore.type = "button";
@@ -2359,7 +2381,7 @@ window.addEventListener("online", showPending); window.addEventListener("offline
 showPending();
 
 // ---- Auto-update: reload when a newer version of the site is published ----
-const APP_V = "2026-11-26-rem1";
+const APP_V = "2026-11-29-sound1";
 let lastVerCheck = 0;
 async function checkVersion(){
   if (location.protocol === "file:" || Date.now() - lastVerCheck < 5 * 60e3) return; lastVerCheck = Date.now();
@@ -2384,7 +2406,7 @@ function lockUI(on, msg){
   if (on){ showPin(msg || "Type the helper PIN to see the bags and sales."); setStatus(""); try { $("pinIn").focus({preventScroll: true}); } catch(e){} }
 }
 if (!pin) lockUI(true);
-$("scanBtn").onclick = () => openCart("", true);
+$("scanBtn").onclick = () => { unlockAudio(); openCart("", true); };
 $("gpFrom").addEventListener("input", groupCounts); $("gpBtn").onclick = groupChange;
 try { const v = localStorage.getItem("jb_view"); if (v === "vStats" || v === "vHelp") setView(v); } catch(e){}
 if (online){
